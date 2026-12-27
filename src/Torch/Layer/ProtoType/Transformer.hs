@@ -170,6 +170,26 @@ sdpAttention :: Device -- ^ device
   -> Tensor -- ^ V <nBatches,seqLen,dimModel>
   -> Tensor -- ^ output <nBatches,seqLen,Heads*dimQK>
 sdpAttention dev nBatches nHeads seqLen dimQK denomA mask q k v = 
+  let splitHeads x = x                                 -- | <nBatches,seqLen,dimModel>
+           .-> reshape [nBatches,seqLen,nHeads,dimQK]  -- | <nBatches,seqLen,nHeads,dimQK>
+           .-> transpose (Dim 1) (Dim 2)               -- | <nBatches,nHeads,seqLen,dimQK>
+      q' = splitHeads q                                -- | <nBatches,nHeads,seqLen,dimQK>
+      k' = splitHeads k                                -- | <nBatches,nHeads,seqLen,dimQK>
+      v' = splitHeads v                                -- | <nBatches,nHeads,seqLen,dimQK>
+      hide x = case mask of -- set the scores of the invisible keys to -infinity
+        Nothing -> x
+        Just m -> maskedFillScalar x (unsqueeze (Dim 1) (logicalNot m)) (-1/0)
+      scores = (q' `matmul` transpose (Dim 2) (Dim 3) k') / denomA -- | <nBatches,nHeads,seqLen,seqLen> (query,key)
+      output = softmax (Dim 3) (hide scores) `matmul` v'           -- | <nBatches,nHeads,seqLen,dimQK>
+  in output
+     .-> transpose (Dim 1) (Dim 2)              -- | <nBatches,seqLen,nHeads,dimQK>
+     .-> reshape [nBatches,seqLen,nHeads*dimQK] -- | <nBatches,seqLen,nHeads*dimQK=dimModel>
+
+-- The previous version, kept for study. It computes the same value, one query (word) at a time:
+-- for each i, the i-th query is compared with all the keys, and the results are concatenated.
+-- The version above does this for all the queries by one matrix product, which is much faster.
+{-
+sdpAttention dev nBatches nHeads seqLen dimQK denomA mask q k v = 
   let q' = q                                           -- | <nBatches,seqLen,dimModel>
            .-> reshape [nBatches,seqLen,nHeads,dimQK]  -- | <nBatches,seqLen,nHeads,dimQK>
            .-> transpose (Dim 1) (Dim 2)               -- | <nBatches,nHeads,seqLen,dimQK>
@@ -198,6 +218,7 @@ sdpAttention dev nBatches nHeads seqLen dimQK denomA mask q k v =
      .-> cat (Dim 2) -- | <nBatches,nHeads,seqLen,dimQK>
      .-> transpose (Dim 1) (Dim 2) -- | <nBatches,seqLen,nHeads,dimQK>
      .-> reshape [nBatches,seqLen,nHeads*dimQK]-- | <nBatches,seqLen,nHeads*dimQK=dimModel>
+-}
 
 positionwiseFeedForward :: MLPParams -- ^ 
   -> Device -- ^ device
