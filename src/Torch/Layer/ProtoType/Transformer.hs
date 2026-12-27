@@ -96,6 +96,7 @@ data AttentionHypParams = AttentionHypParams {
 data AttentionParams = AttentionParams {
   attnNormParams :: LayerNormParams
   , genQKV :: LinearParams
+  , outProj :: LinearParams -- ^ W^O, which mixes the outputs of the heads
   , mlpNormParams :: LayerNormParams
   , mlpParams :: MLPParams
   , denomA :: Tensor
@@ -108,6 +109,7 @@ instance Randomizable AttentionHypParams AttentionParams where
     AttentionParams
       <$> sample (LayerNormHypParams dev dimModel)
       <*> sample (LinearHypParams dev hasBias dimModel (dimModel*3))
+      <*> sample (LinearHypParams dev hasBias dimModel dimModel)
       <*> sample (LayerNormHypParams dev dimModel)
       <*> sample (MLPHypParams dev dimModel [(dimFF,nonLinearity),(dimModel,Id)])
       <*> return (sqrt $ asTensor'' dev [(fromIntegral dimQK)::Float])
@@ -145,6 +147,7 @@ attentionLayer AttentionParams{..} dev nHeads dimQK dropoutProb isTraining input
               .-> linearLayer genQKV  -- | <nBatches,seqLen,dimModel*3>
               .-> chunk 3 (Dim 2)     -- | [<nBatches,seqLen,dimModel>] of length 3
       x = sdpAttention dev nBatches nHeads seqLen dimQK denomA q k v -- | <nBatches,seqLen,dimModel>
+          .-> linearLayer outProj -- | <nBatches,seqLen,dimModel>
           .-> dropoutLayer dropoutProb isTraining -- | <nBatches,seqLen,dimModel>
           .-> (+ input)     -- | <nBatches,seqLen,dimModel>
   return $ x
