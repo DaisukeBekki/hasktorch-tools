@@ -93,7 +93,7 @@ instance Randomizable AttentionHypParams AttentionParams where
     let dimModel = nHeads * dimQK
     AttentionParams
       <$> sample (LinearHypParams dev hasBias dimModel (dimModel*3))
-      <*> sample (MLPHypParams dev dimModel [(dimModel,nonLinearity),(dimFF,nonLinearity),(dimModel,nonLinearity)])
+      <*> sample (MLPHypParams dev dimModel [(dimFF,nonLinearity),(dimModel,Id)])
       <*> return (sqrt $ asTensor'' dev [(fromIntegral dimQK)::Float])
 
 attentionLayer :: AttentionParams 
@@ -146,8 +146,8 @@ sdpAttention dev nBatches nHeads seqLen dimQK denomA q k v =
            .-> reshape [nBatches,nHeads,1,1,dimQK]  -- | <nBatches,nHeads,1,1,dimQK>
            .-> (flip matmul) k'                     -- | <nBatches,nHeads,seqLen,1,1> broadcasting q
            .-> reshape [nBatches,nHeads,seqLen,1]   -- | <nBatches,nHeads,seqLen,1>
-           .-> softmax (Dim 2)                      -- | <nBatches,nHeads,seqLen,1>
            .-> (\x ->  x / denomA)                   -- | <nBatches,nHeads,seqLen,1>
+           .-> softmax (Dim 2)                      -- | <nBatches,nHeads,seqLen,1>
            .-> (flip mul) v'                        -- | <nBatches,nHeads,seqLen,dimQK>
            .-> sumDim (Dim 2) KeepDim Float         -- | <nBatches,nHeads,1,dimQK>
   in a               -- | [<nBatches,nHeads,1,dimQK>] of length seqLen
