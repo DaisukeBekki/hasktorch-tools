@@ -25,8 +25,8 @@ import Data.Function      ((&))             --base
 import Torch.Tensor       (Tensor(..),shape,reshape,sliceDim)
 import Torch.Device       (Device(..),DeviceType(..))
 import Torch.DType        (DType(..))
-import Torch.Functional   (Dim(..),KeepDim(..),mul,exp,sin,cos,matmul,sqrt,transpose,cat,stack,softmax,sumDim,dropout,unsqueeze,flattenAll,chunk)
-import Torch.Functional.Internal (layer_norm)
+import Torch.Functional   (Dim(..),KeepDim(..),mul,exp,sin,cos,matmul,sqrt,transpose,cat,stack,softmax,sumDim,dropout,unsqueeze,flattenAll,chunk,expand,logicalNot)
+import Torch.Functional.Internal (layer_norm,maskedFillScalar)
 import Torch.NN           (Parameterized(..),Randomizable(..),Parameter,sample)
 import Torch.Autograd     (IndependentTensor(..),makeIndependent)
 --hasktorch-tools
@@ -137,16 +137,17 @@ attentionLayer :: AttentionParams
   -> Int    -- ^ dimQK
   -> Double -- ^ dropoutProb
   -> Bool   -- ^ isTraining (dropout is applied only if True)
+  -> Maybe Tensor -- ^ attention mask <nBatches|1,seqLen|1,seqLen> (query,key), True where the key is visible
   -> Tensor -- ^ input tensor <nBatches,seqLen,dimModel>
   -> Tensor -- ^ output tensor <nBatches,seqLen,dimModel>
-attentionLayer AttentionParams{..} dev nHeads dimQK dropoutProb isTraining input = unsafePerformIO $ do
+attentionLayer AttentionParams{..} dev nHeads dimQK dropoutProb isTraining mask input = unsafePerformIO $ do
   let [nBatches,seqLen,dimModel] = shape input
   unless (dimModel == nHeads * dimQK) $ ioError $ userError $ "illegal input shape: " ++ (show $ shape input)
   let [q,k,v] = input                 -- | <nBatches,seqLen,dimModel>
               .-> normalize attnNormParams -- | <nBatches,seqLen,dimModel>
               .-> linearLayer genQKV  -- | <nBatches,seqLen,dimModel*3>
               .-> chunk 3 (Dim 2)     -- | [<nBatches,seqLen,dimModel>] of length 3
-      x = sdpAttention dev nBatches nHeads seqLen dimQK denomA q k v -- | <nBatches,seqLen,dimModel>
+      x = sdpAttention dev nBatches nHeads seqLen dimQK denomA mask q k v -- | <nBatches,seqLen,dimModel>
           .-> linearLayer outProj -- | <nBatches,seqLen,dimModel>
           .-> dropoutLayer dropoutProb isTraining -- | <nBatches,seqLen,dimModel>
           .-> (+ input)     -- | <nBatches,seqLen,dimModel>
@@ -163,11 +164,12 @@ sdpAttention :: Device -- ^ device
   -> Int -- ^ seq length
   -> Int -- ^ dimQK (of Q,K,V)
   -> Tensor -- ^ denominator
+  -> Maybe Tensor -- ^ attention mask <nBatches|1,seqLen|1,seqLen> (query,key), True where the key is visible
   -> Tensor -- ^ Q <nBatches,seqLen,dimModel>
   -> Tensor -- ^ K <nBatches,seqLen,dimModel> 
   -> Tensor -- ^ V <nBatches,seqLen,dimModel>
   -> Tensor -- ^ output <nBatches,seqLen,Heads*dimQK>
-sdpAttention dev nBatches nHeads seqLen dimQK denomA q k v = 
+sdpAttention dev nBatches nHeads seqLen dimQK denomA mask q k v = 
   let q' = q                                           -- | <nBatches,seqLen,dimModel>
            .-> reshape [nBatches,seqLen,nHeads,dimQK]  -- | <nBatches,seqLen,nHeads,dimQK>
            .-> transpose (Dim 1) (Dim 2)               -- | <nBatches,nHeads,seqLen,dimQK>
@@ -177,6 +179,10 @@ sdpAttention dev nBatches nHeads seqLen dimQK denomA q k v =
       v' = v                                           -- | <nBatches,seqLen,dimModel>
            .-> reshape [nBatches,seqLen,nHeads,dimQK]   -- | <nBatches,seqLen,nHeads,dimQK>
            .-> transpose (Dim 1) (Dim 2)               -- | <nBatches,nHeads,seqLen,dimQK>
+      hidden = fmap (\m -> expand (logicalNot m) False [nBatches,seqLen,seqLen]) mask
+      hide i x = case hidden of -- set the scores of the invisible keys to -infinity
+        Nothing -> x
+        Just h -> maskedFillScalar x (h .-> sliceDim 1 i (i+1) 1 .-> reshape [nBatches,1,seqLen,1]) (-1/0)
       a = for [0..(seqLen-1)] $ \i -> 
            q'                                       -- | <nBatches,nHeads,seqLen,dimQK>
            .-> sliceDim 2 i (i+1) 1                 -- | <nBatches,nHeads,1,dimQK>
@@ -184,6 +190,7 @@ sdpAttention dev nBatches nHeads seqLen dimQK denomA q k v =
            .-> (flip matmul) k'                     -- | <nBatches,nHeads,seqLen,1,1> broadcasting q
            .-> reshape [nBatches,nHeads,seqLen,1]   -- | <nBatches,nHeads,seqLen,1>
            .-> (\x ->  x / denomA)                   -- | <nBatches,nHeads,seqLen,1>
+           .-> hide i                               -- | <nBatches,nHeads,seqLen,1>
            .-> softmax (Dim 2)                      -- | <nBatches,nHeads,seqLen,1>
            .-> (flip mul) v'                        -- | <nBatches,nHeads,seqLen,dimQK>
            .-> sumDim (Dim 2) KeepDim Float         -- | <nBatches,nHeads,1,dimQK>
@@ -230,9 +237,10 @@ encoder :: TransformerParams
   -> Int    -- ^ dimQK
   -> Double -- ^ dropoutProb
   -> Bool   -- ^ isTraining (dropout is applied only if True)
+  -> Maybe Tensor -- ^ attention mask <nBatches|1,seqLen|1,seqLen> (query,key), True where the key is visible
   -> Tensor -- ^ input tensor  <nBatches,seqLen,dimInput>
   -> Tensor -- ^ output tensor <nBatches,seqLen,dimModel
-encoder TransformerParams{..} dev nHeads dimQK dropoutProb isTraining input = unsafePerformIO $ do
+encoder TransformerParams{..} dev nHeads dimQK dropoutProb isTraining mask input = unsafePerformIO $ do
   let [_,seqLen,_] = shape input
       embedLayer = input
                    .-> linearLayer inputEmbeddingParams                             -- | <nBatches,seqLen,dimModel>
@@ -241,6 +249,6 @@ encoder TransformerParams{..} dev nHeads dimQK dropoutProb isTraining input = un
   return $ normalize finalNormParams $
            foldl' (\x layer -> layer x) -- | foldl' :: (b -> a -> b) -> b -> [a] -> b2
                   embedLayer
-                  [attentionLayer attentionParam dev nHeads dimQK dropoutProb isTraining | attentionParam <- encoderParamsStack]
+                  [attentionLayer attentionParam dev nHeads dimQK dropoutProb isTraining mask | attentionParam <- encoderParamsStack]
 
 

@@ -47,7 +47,7 @@ main = do
   model <- sample $ TransformerHypParams dev hasBias dimI dimQK dimFF nHeads nLayers nonLinearity
   input <- xavierUniform' dev [nBatches,seqLen,dimI]
   let pe = positionalEncoding dev seqLen dimModel (denomNumerP model)
-      --att = attentionLayer model dev nHeads dimQK dropoutProb isTraining input
-      enc = encoder model dev nHeads dimQK dropoutProb isTraining input
+      --att = attentionLayer model dev nHeads dimQK dropoutProb isTraining Nothing input
+      enc = encoder model dev nHeads dimQK dropoutProb isTraining Nothing input
   print enc
 
