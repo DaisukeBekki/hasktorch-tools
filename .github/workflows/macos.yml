@@ -1,0 +1,46 @@
+# MacBook（Apple Silicon）での手順が通るかを確かめる。CPU だけを使う
+name: macos
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [gsv-setup]
+    paths:
+    - .github/workflows/macos.yml
+    - stack-macos.yaml
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 180
+    env:
+      STACK_YAML: stack-macos.yaml
+      LIBTORCH_VERSION: 2.9.1
+      LIBTORCH_CUDA_VERSION: cpu
+      DEVICE: cpu
+    steps:
+    - uses: actions/checkout@v4
+    - name: Install stack
+      run: |
+        command -v stack || brew install haskell-stack
+        stack --version
+        sw_vers; uname -m; clang --version
+    - uses: actions/cache@v4
+      with:
+        path: |
+          ~/.stack
+          ~/.cache/libtorch
+        key: macos-15-stack-${{ hashFiles('stack-macos.yaml') }}
+    - name: Build
+      run: stack build
+    - name: Run xor-mlp
+      run: stack run xor-mlp | tail -n 5
+    - name: Test
+      run: |
+        stack test > test.log 2>&1 || { tail -n 60 test.log; exit 1; }
+        # HUnit の失敗は終了コードに出ないので、ログで数える
+        grep -oE 'Errors: [0-9]+  Failures: [0-9]+' test.log | sort | uniq -c
+        ! grep -qE 'Errors: [1-9]|Failures: [1-9]' test.log

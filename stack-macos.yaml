@@ -1,0 +1,23 @@
+# MacBook（Apple Silicon）用。CPU 版の libtorch を使う。
+#   stack build --stack-yaml stack-macos.yaml
+# 毎回書くのが面倒なら export STACK_YAML=stack-macos.yaml
+# Intel の Mac は、libtorch 2.9.1 が配布されていないので使えない。
+resolver: lts-23.28
+
+# 版は stack.yaml と揃える
+extra-deps:
+  - git: https://github.com/hasktorch/hasktorch
+    commit: 85b64dce80948b60e9b541a39b2065dc33a027be
+    subdirs:
+    - codegen
+    - libtorch-ffi
+    - libtorch-ffi-helper
+    - hasktorch
+  - git: https://github.com/DaisukeBekki/nlp-tools
+    commit: 9add6c5053906962b9dc321278806d78f24a038e
+
+allow-newer: true
+
+# hasktorch 本体の stack-macos.yaml と同じ指定
+ghc-options:
+  libtorch-ffi: -optl-ld_classic
