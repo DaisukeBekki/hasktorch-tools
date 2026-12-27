@@ -1,6 +1,6 @@
 cabal-version: 1.12
 
--- This file has been generated from package.yaml by hpack version 0.35.1.
+-- This file has been generated from package.yaml by hpack version 0.39.6.
 --
 -- see: https://github.com/sol/hpack
 
@@ -58,7 +58,7 @@ library
       JuicyPixels
     , aeson >=1.0
     , async
-    , base >=4.7 && <5
+    , base >=4.14 && <5
     , bytestring >=0.10
     , cereal >=0.5
     , cereal-text >=0.1
@@ -97,7 +97,7 @@ executable first-tensor
       JuicyPixels
     , aeson >=1.0
     , async
-    , base >=4.7 && <5
+    , base >=4.14 && <5
     , bytestring >=0.10
     , cereal >=0.5
     , cereal-text >=0.1
@@ -137,7 +137,7 @@ executable lstmSample
       JuicyPixels
     , aeson >=1.0
     , async
-    , base >=4.7 && <5
+    , base >=4.14 && <5
     , bytestring >=0.10
     , cereal >=0.5
     , cereal-text >=0.1
@@ -177,7 +177,7 @@ executable transformerSample
       JuicyPixels
     , aeson >=1.0
     , async
-    , base >=4.7 && <5
+    , base >=4.14 && <5
     , bytestring >=0.10
     , cereal >=0.5
     , cereal-text >=0.1
@@ -217,7 +217,7 @@ executable xor-mlp
       JuicyPixels
     , aeson >=1.0
     , async
-    , base >=4.7 && <5
+    , base >=4.14 && <5
     , bytestring >=0.10
     , cereal >=0.5
     , cereal-text >=0.1
@@ -259,7 +259,7 @@ test-suite lstmTest
     , JuicyPixels
     , aeson >=1.0
     , async
-    , base >=4.7 && <5
+    , base >=4.14 && <5
     , bytestring >=0.10
     , cereal >=0.5
     , cereal-text >=0.1
@@ -301,7 +301,7 @@ test-suite rnnTest
     , JuicyPixels
     , aeson >=1.0
     , async
-    , base >=4.7 && <5
+    , base >=4.14 && <5
     , bytestring >=0.10
     , cereal >=0.5
     , cereal-text >=0.1

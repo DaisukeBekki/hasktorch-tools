@@ -3,6 +3,7 @@
 module Torch.Layer.MLP (
   MLPHypParams(..),
   MLPParams(..),
+  MLPHypParamsBiased(..),
   ActName(..),
   mlpLayer
   ) where
@@ -44,6 +45,21 @@ instance Show MLPParams where
   show MLPParams{..} =
     "Input Layer:\n" ++ "\nOutput Layer:\n"
 -}
+
+data MLPHypParamsBiased = MLPHypParamsBiased {
+  devBiased :: Device,
+  inputDimBiased :: Int,
+  layerSpecsBiased :: [(Int, ActName, Bool)],
+  firstLayerBias :: Bool
+  } deriving (Eq, Show)
+
+instance Randomizable MLPHypParamsBiased MLPParams where
+  sample MLPHypParamsBiased{..} = do
+    let layersSpecs = (inputDimBiased, Id, firstLayerBias) : layerSpecsBiased
+    layers <- forM (toPairwise layersSpecs) $ \((iDim, _, _), (outputDim, outputAct, hasBias)) -> do
+          linearL <- sample $ LinearHypParams devBiased hasBias iDim outputDim
+          return (linearL, outputAct)
+    return $ MLPParams layers
 
 mlpLayer :: MLPParams -> Tensor -> Tensor 
 mlpLayer MLPParams{..} input = foldl' (\vec (layerParam, act) -> decodeAct act $ linearLayer layerParam vec) input layers
