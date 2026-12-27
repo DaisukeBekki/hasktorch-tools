@@ -7,6 +7,8 @@ module Main where
 import Prelude hiding (tanh) 
 import Control.Monad (forM_)        --base
 --import Data.List (cycle)          --base
+import System.Directory (findExecutable) --directory
+import System.IO     (hPutStrLn,stderr)  --base
 --hasktorch
 import Torch.Tensor       (asValue)
 import Torch.Functional   (mseLoss)
@@ -37,7 +39,10 @@ main = do
     showLoss 10 epoc lossValue 
     u <- update model opt loss 1e-1
     return (u, lossValue)
-  drawLearningCurve "graph-xor.png" "Learning Curve" [("",reverse losses)]
+  gnuplot <- findExecutable "gnuplot"
+  case gnuplot of
+    Just _  -> drawLearningCurve "graph-xor.png" "Learning Curve" [("",reverse losses)]
+    Nothing -> hPutStrLn stderr "Warning: gnuplot is not found. Skipped drawing graph-xor.png"
   forM_ ([[1,1],[1,0],[0,1],[0,0]::[Float]]) $ \input -> do
     putStr $ show $ input
     putStr ": "
