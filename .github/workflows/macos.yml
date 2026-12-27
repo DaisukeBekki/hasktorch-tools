@@ -4,7 +4,7 @@ name: macos
 on:
   workflow_dispatch:
   push:
-    branches: [gsv-setup]
+    branches: [master]
     paths:
     - .github/workflows/macos.yml
     - stack-macos.yaml
