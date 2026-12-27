@@ -16,6 +16,15 @@
 確かめたこと：`check-gpu.hs`（行列積・逆伝播・畳み込みが CPU と一致）、`run-checks.sh`（サンプル 3 つと `rnnTest`・`lstmTest`、CPU と GPU）。
 `first-tensor` はサンプル自体の次元の誤りで止まるので、含めていない。
 
+## MacBook（Apple Silicon、CPU 版）
+
+GitHub Actions の macOS 15.8.3（arm64、Xcode 16.4）で、`stack-macos.yaml` によるビルド、`xor-mlp`、`rnnTest`・`lstmTest` が通った（2026-12-27、`.github/workflows/macos.yml`）。
+実機の MacBook と MPS は未確認。Intel の Mac は libtorch 2.9.1 の配布が無い。
+
+- `brew install haskell-stack libomp` が要る。libomp が無いと `hasktorch` のビルドが `dlopen` で止まる
+- `LIBTORCH_CUDA_VERSION=cpu`、`STACK_YAML=stack-macos.yaml` にする
+- `-ld_classic` は非推奨の警告が出る。将来の Xcode で使えなくなる可能性がある
+
 ## 版の選び方
 
 1. GPU の世代で CUDA の下限が決まる。Blackwell（sm_120）は CUDA 12.8 以降でビルドした torch が要る
