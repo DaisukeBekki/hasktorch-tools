@@ -25,7 +25,7 @@ import qualified Data.Text.IO as T                        --text
 import qualified Data.Text.Encoding as T                  --text
 import qualified Data.Text.Encoding.Error as T            --text
 --hasktorch
-import Torch.Tensor     (Tensor,asValue,reshape,shape)
+import Torch.Tensor     (asValue,reshape,shape)
 import Torch.Device     (Device)
 import Torch.DType      (DType(..))
 import Torch.Functional (Dim(..),embedding',topK,softmax,toDType)
