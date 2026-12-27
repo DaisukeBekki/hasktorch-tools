@@ -18,11 +18,5 @@ echo "== $(date) BUILD OK"
 O=$HOME/program/hasktorch-setup/gpu-run; mkdir -p "$O"; cp setup/check-gpu.hs "$O/"
 stack exec --package hasktorch -- ghc -dynamic -threaded -outputdir "$O" -o "$O/check-gpu" "$O/check-gpu.hs"
 echo "== $(date) check-gpu compiled"
-# デバイスだけ CPU に変えた写しで確かめる
-C=$HOME/program/hasktorch-setup/tools-cpu
-[ -e "$C" ] || cp -a "$R" "$C"
-cd "$C"
-grep -rl 'Device CUDA 0' app test | xargs -r sed -i 's/Device CUDA 0/Device CPU 0/'
-stack build --jobs 16 --test --no-run-tests
-bash "$R/setup/run-checks.sh" "$C" "$HOME/program/hasktorch-setup/cpu-run"
+DEVICE=cpu bash "$R/setup/run-checks.sh" "$R" "$HOME/program/hasktorch-setup/cpu-run"
 echo "== $(date) ALL OK"

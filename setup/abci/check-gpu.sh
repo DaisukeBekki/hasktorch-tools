@@ -13,5 +13,5 @@ source "$HOME/.bashrc.d/hasktorch.sh"
 export PATH="$HOME/.local/bin:$PATH" LANG=C.UTF-8 OMP_NUM_THREADS=4
 echo "== $(date) $(hostname)"; nvidia-smi --query-gpu=name,driver_version --format=csv,noheader
 "$HOME/program/hasktorch-setup/gpu-run/check-gpu"
-bash "$HOME/program/hasktorch-tools/setup/run-checks.sh" "$HOME/program/hasktorch-tools" "$HOME/program/hasktorch-setup/gpu-run"
+DEVICE=cuda:0 bash "$HOME/program/hasktorch-tools/setup/run-checks.sh" "$HOME/program/hasktorch-tools" "$HOME/program/hasktorch-setup/gpu-run"
 echo "== $(date) ALL OK"
