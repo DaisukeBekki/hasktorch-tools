@@ -4,6 +4,7 @@
 --
 -- > DEVICE=cuda:0 stack run gpt -- train corpus.txt out steps=30000
 -- > DEVICE=cpu    stack run gpt -- generate out "Once upon a time" temperature=0.8
+-- > DEVICE=cuda:0 stack run gpt -- length out corpus.txt maxLen=512
 --
 -- The options and their default values are in 'trainDefaults' and 'generateDefaults'.
 module Main where
@@ -26,10 +27,10 @@ import qualified Data.Text.Encoding as T                  --text
 import qualified Data.Text.Encoding.Error as T            --text
 import qualified Data.Vector as V                         --vector
 --hasktorch
-import Torch.Tensor     (asValue,shape,size,toDevice)
+import Torch.Tensor     (Tensor,asValue,shape,size,toDevice,reshape,sliceDim)
 import Torch.Device     (Device(..),DeviceType(..))
 import Torch.DType      (DType(..))
-import Torch.Functional (embedding',toDType)
+import Torch.Functional (Dim(..),KeepDim(..),embedding',toDType,logSoftmax,ge,flattenAll,sumDim)
 import Torch.NN         (sample,flattenParameters,replaceParameters)
 import Torch.Autograd   (toDependent,makeIndependent)
 import Torch.Optim      (mkAdamW)
@@ -45,7 +46,7 @@ import Torch.Train        (update)
 
 type Options = M.Map String Double
 
-trainDefaults, generateDefaults :: Options
+trainDefaults, generateDefaults, lengthDefaults :: Options
 trainDefaults = M.fromList [
   ("steps",30000), ("batch",64), ("seqLen",128), ("vocab",10000)
   , ("layers",4), ("heads",4), ("dimQK",64), ("dimFF",1024), ("dropout",0.1)
@@ -58,6 +59,7 @@ generateDefaults = M.fromList [
   ("temperature",0.8) -- 0: always the most probable word
   , ("candidates",40), ("maxWords",200), ("samples",3), ("seed",1)
   ]
+lengthDefaults = M.fromList [("maxLen",512), ("batch",8), ("bucket",64)]
 
 main :: IO ()
 main = do
@@ -67,9 +69,11 @@ main = do
   case args of
     ("train":corpus:outDir:rest) -> train corpus outDir =<< foldM readOption trainDefaults rest
     ("generate":outDir:beginning:rest) -> continue outDir (T.pack beginning) =<< foldM readOption generateDefaults rest
+    ("length":outDir:corpus:rest) -> lengths outDir corpus =<< foldM readOption lengthDefaults rest
     _ -> ioError $ userError $ unlines [
       "usage: gpt train <corpus.txt> <output directory> [option=value ...]"
-      , "       gpt generate <output directory> <beginning of a text> [option=value ...]"]
+      , "       gpt generate <output directory> <beginning of a text> [option=value ...]"
+      , "       gpt length <output directory> <corpus.txt> [option=value ...]"]
 
 readOption :: Options -> String -> IO Options
 readOption options arg = case break (== '=') arg of
@@ -179,23 +183,80 @@ train corpus outDir o = do
       let s = fromIntegral step; w = max 1 $ float o "warmup"; n = float o "steps"
       in float o "lr" * min (s / w) (max 0 $ (n - s + 1) / max 1 (n - w + 1))
 
-continue :: FilePath -> T.Text -> Options -> IO ()
-continue outDir beginning g = do
-  dev <- getDevice
-  manual_seed_L $ fromIntegral $ int g "seed"
+-- | The options, the vocabulary and the model saved by 'train'
+loadModel :: Device -> FilePath -> IO (Options,Vocab,GPTHypParams,GPTParams)
+loadModel dev outDir = do
   o <- read <$> readFile (outDir </> "options.txt")
   entries <- T.splitOn "\n" . T.decodeUtf8With T.lenientDecode <$> B.readFile (outDir </> "vocab.txt")
   let vocab = Vocab (M.fromList $ zip entries [0..]) (V.fromList entries)
       hyp = hypParams dev (vocabSize vocab) o
-      ws = tokenize beginning
+  model0 <- sample hyp
+  tensors <- load $ outDir </> "gpt.model"
+  model <- replaceParameters model0 <$> mapM (makeIndependent . toDevice dev) tensors
+  return (o,vocab,hyp,model)
+
+continue :: FilePath -> T.Text -> Options -> IO ()
+continue outDir beginning g = do
+  dev <- getDevice
+  manual_seed_L $ fromIntegral $ int g "seed"
+  (o,vocab,hyp,model) <- loadModel dev outDir
+  let ws = tokenize beginning
       ids = encodeWords vocab ws
       unknown = [w | (w,i) <- zip ws ids, i == unkId]
       strategy = if float g "temperature" <= 0 then Greedy else Sampling (float g "temperature") (int g "candidates")
   when (null ids) $ ioError $ userError "The beginning is empty."
   when (not $ null unknown) $ T.putStrLn $ "(unknown words: " <> T.unwords unknown <> ")"
-  model0 <- sample hyp
-  tensors <- load $ outDir </> "gpt.model"
-  model <- replaceParameters model0 <$> mapM (makeIndependent . toDevice dev) tensors
   forM_ [1..if strategy == Greedy then 1 else int g "samples"] $ \_ -> do
     new <- generate hyp model strategy (int o "seqLen") (eosId vocab) (int g "maxWords") ids
     T.putStrLn $ detokenize (ws ++ map (decodeId vocab) new) <> (if length new < int g "maxWords" then "" else " ...") <> "\n"
+
+-- | The loss by the position in the held-out documents longer than maxLen words, read
+-- (a) as a whole, up to maxLen words, and (b) cut into pieces of seqLen words as in training.
+-- Beyond seqLen, (a) shows how the model works on longer contexts than in training.
+lengths :: FilePath -> FilePath -> Options -> IO ()
+lengths outDir corpus g = do
+  dev <- getDevice
+  (o,vocab,hyp,model) <- loadModel dev outDir
+  text <- T.decodeUtf8With T.lenientDecode <$> B.readFile corpus
+  let limit = if int o "maxDocs" > 0 then take (int o "maxDocs") else id
+      docs = map tokenize $ limit $ splitDocuments text
+      validDocs = drop (length docs - max 1 (length docs `div` 20)) docs -- as in 'train'
+      trained = int o "seqLen"
+      maxLen = int g "maxLen"
+      bucket = int g "bucket"
+      long = [take (maxLen+1) ids | ids <- map (encodeDocument vocab) validDocs, length ids > maxLen]
+      vSize = gptVocabSize hyp
+      -- the losses and the flags of the asked words <n,len>, for the inputs and the answers <n,len>
+      losses :: Tensor -> Tensor -> (Tensor,Tensor)
+      losses inputs answers' =
+        let [n,len] = shape inputs
+            logProbs = logSoftmax (Dim 1) $ gptLogits model $ reshape [n*len,-1] $ gptHidden hyp model False inputs
+            picked = embedding' (reshape [-1,1] logProbs) (idTensor dev [i * vSize | i <- [0..n*len-1]] + flattenAll answers')
+            asked = toDType Float $ answers' `ge` idTensor dev numSpecials
+        in (negate (reshape [n,len] picked) * asked, asked)
+      perPosition t = asValue (sumDim (Dim 0) RemoveDim Float t) :: [Float]
+  when (maxLen `mod` trained /= 0) $ ioError $ userError "maxLen must be a multiple of seqLen."
+  when (null long) $ ioError $ userError "No document is that long."
+  printf "trained on %d words, %d held-out documents longer than %d words, %s\n"
+    trained (length long) maxLen (show $ gptPosition hyp)
+  sums <- forM (chunksOf (int g "batch") long) $ \rows -> do
+    let n = length rows
+        ids = idTensor dev rows                     -- <n,maxLen+1>
+        inputs = sliceDim 1 0 maxLen 1 ids
+        answers' = sliceDim 1 1 (maxLen+1) 1 ids
+        pieces = maxLen `div` trained
+        (whole,asked) = losses inputs answers'
+        (cut,_) = losses (reshape [n*pieces,trained] inputs) (reshape [n*pieces,trained] answers')
+        result = (perPosition whole, perPosition (reshape [n,maxLen] cut), perPosition asked)
+    result `seq` performGC
+    let (a,b,c) = result in sum a `seq` sum b `seq` sum c `seq` return result
+  let add = foldr1 (zipWith (+))
+      (whole,cut,asked) = (add [a | (a,_,_) <- sums], add [b | (_,b,_) <- sums], add [c | (_,_,c) <- sums])
+      range from to xs = sum $ take (to-from+1) $ drop (from-1) xs
+  printf "%-12s %8s %8s %8s\n" ("positions"::String) ("whole"::String) ("cut"::String) ("words"::String)
+  forM_ [1,1+bucket..maxLen] $ \from -> do
+    let to = from + bucket - 1
+        n = range from to asked
+    printf "%4d - %4d   %8.4f %8.4f %8.0f\n" from to (range from to whole / n) (range from to cut / n) n
+  where
+    chunksOf k xs = if null xs then [] else take k xs : chunksOf k (drop k xs)
