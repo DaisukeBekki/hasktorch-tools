@@ -5,6 +5,8 @@ module Torch.Layer.ProtoType.Transformer (
   , TransformerParams(..)
   , AttentionHypParams(..)
   , AttentionParams(..)
+  , LayerNormHypParams(..)
+  , LayerNormParams(..)
   , sdpAttention
   , positionwiseFeedForward
   , normalize
@@ -23,9 +25,10 @@ import Data.Function      ((&))             --base
 import Torch.Tensor       (Tensor(..),shape,reshape,sliceDim)
 import Torch.Device       (Device(..),DeviceType(..))
 import Torch.DType        (DType(..))
-import Torch.Functional   (Dim(..),KeepDim(..),mul,exp,sin,cos,matmul,sqrt,transpose,cat,stack,softmax,sumDim,dropout,unsqueeze,flattenAll,stdMeanDim,chunk)
+import Torch.Functional   (Dim(..),KeepDim(..),mul,exp,sin,cos,matmul,sqrt,transpose,cat,stack,softmax,sumDim,dropout,unsqueeze,flattenAll,chunk)
+import Torch.Functional.Internal (layer_norm)
 import Torch.NN           (Parameterized(..),Randomizable(..),Parameter,sample)
---import Torch.Autograd    (IndependentTensor(..),makeIndependent)
+import Torch.Autograd     (IndependentTensor(..),makeIndependent)
 --hasktorch-tools
 import Torch.Layer.Linear (LinearHypParams(..),LinearParams(..),linearLayer)
 import Torch.Layer.MLP    (MLPHypParams(..),MLPParams(..),mlpLayer)
@@ -63,6 +66,7 @@ data TransformerHypParams = TransformerHypParams {
 data TransformerParams = TransformerParams {
   inputEmbeddingParams :: LinearParams
   , encoderParamsStack :: [AttentionParams]
+  , finalNormParams :: LayerNormParams -- ^ applied after the last layer (pre-LN)
   , denomNumerP :: Tensor
 } deriving (Generic)
 instance Parameterized TransformerParams -- Generic
@@ -77,6 +81,7 @@ instance Randomizable TransformerHypParams TransformerParams where
       <*> forM [1..numLayers] (\_ ->
             sample (AttentionHypParams dev hasBias nHeads dimQK dimFF nonLinearity)
             )
+      <*> sample (LayerNormHypParams dev dimModel)
       <*> return (denomP * numerP)
 
 data AttentionHypParams = AttentionHypParams {
@@ -89,7 +94,9 @@ data AttentionHypParams = AttentionHypParams {
 } deriving (Eq, Show)
 
 data AttentionParams = AttentionParams {
-  genQKV :: LinearParams
+  attnNormParams :: LayerNormParams
+  , genQKV :: LinearParams
+  , mlpNormParams :: LayerNormParams
   , mlpParams :: MLPParams
   , denomA :: Tensor
 } deriving (Generic)
@@ -99,9 +106,28 @@ instance Randomizable AttentionHypParams AttentionParams where
   sample AttentionHypParams{..} = do
     let dimModel = nHeads * dimQK
     AttentionParams
-      <$> sample (LinearHypParams dev hasBias dimModel (dimModel*3))
+      <$> sample (LayerNormHypParams dev dimModel)
+      <*> sample (LinearHypParams dev hasBias dimModel (dimModel*3))
+      <*> sample (LayerNormHypParams dev dimModel)
       <*> sample (MLPHypParams dev dimModel [(dimFF,nonLinearity),(dimModel,Id)])
       <*> return (sqrt $ asTensor'' dev [(fromIntegral dimQK)::Float])
+
+data LayerNormHypParams = LayerNormHypParams {
+  dev :: Device
+  , dimNorm :: Int -- ^ size of the last dimension
+} deriving (Eq, Show)
+
+data LayerNormParams = LayerNormParams {
+  gamma :: Parameter  -- ^ scale <dimNorm>
+  , beta :: Parameter -- ^ shift <dimNorm>
+} deriving (Generic)
+instance Parameterized LayerNormParams
+
+instance Randomizable LayerNormHypParams LayerNormParams where
+  sample LayerNormHypParams{..} =
+    LayerNormParams
+      <$> makeIndependent (ones' dev [dimNorm])
+      <*> makeIndependent (zeros' dev [dimNorm])
 
 attentionLayer :: AttentionParams 
   -> Device 
@@ -115,13 +141,14 @@ attentionLayer AttentionParams{..} dev nHeads dimQK dropoutProb isTraining input
   let [nBatches,seqLen,dimModel] = shape input
   unless (dimModel == nHeads * dimQK) $ ioError $ userError $ "illegal input shape: " ++ (show $ shape input)
   let [q,k,v] = input                 -- | <nBatches,seqLen,dimModel>
-              .-> normalize dev       -- | <nBatches,seqLen,dimModel>
+              .-> normalize attnNormParams -- | <nBatches,seqLen,dimModel>
               .-> linearLayer genQKV  -- | <nBatches,seqLen,dimModel*3>
               .-> chunk 3 (Dim 2)     -- | [<nBatches,seqLen,dimModel>] of length 3
       x = sdpAttention dev nBatches nHeads seqLen dimQK denomA q k v -- | <nBatches,seqLen,dimModel>
           .-> dropoutLayer dropoutProb isTraining -- | <nBatches,seqLen,dimModel>
           .-> (+ input)     -- | <nBatches,seqLen,dimModel>
   return $ x
+           .-> normalize mlpNormParams -- | <nBatches,seqLen,dimModel>
            .-> mlpLayer mlpParams -- | <nBatches,seqLen,dimModel>
            .-> dropoutLayer dropoutProb isTraining -- | <nBatches,seqLen,dimModel>
            .-> (+ x)              -- | <nBatches,seqLen,dimModel> -- residual Connection
@@ -170,16 +197,12 @@ positionwiseFeedForward :: MLPParams -- ^
 positionwiseFeedForward mlpParams dev dimFF input = 
   mlpLayer mlpParams $ input
 
-normalize :: Device -- ^ device
-  -> Tensor         -- | <nBatches,seqLen,dimModel>
-  -> Tensor         -- | <nBatches,seqLen,dimModel>
-normalize dev input = unsafePerformIO $ do
-  let inputShape = shape input
-      eps = 1e-6
-      ones = ones' dev inputShape
-      zeros = zeros' dev inputShape
-      (std,mean) = stdMeanDim (Dim $ (length inputShape)-1) True KeepDim input
-  return $ ((ones * (input - mean)) / (std + eps)) + zeros -- Why add zeros??
+-- | Layer normalization over the last dimension: gamma * (x - mean) / sqrt (var + eps) + beta
+normalize :: LayerNormParams
+  -> Tensor         -- ^ input  <nBatches,seqLen,dimModel>
+  -> Tensor         -- ^ output <nBatches,seqLen,dimModel>
+normalize LayerNormParams{..} input =
+  layer_norm input [last $ shape input] (toDependent gamma) (toDependent beta) 1e-5 False
 
 positionalEncoding :: Device -- ^ dev
   -> Int -- ^ seqLen
@@ -212,7 +235,8 @@ encoder TransformerParams{..} dev nHeads dimQK dropoutProb isTraining input = un
                    .-> linearLayer inputEmbeddingParams                             -- | <nBatches,seqLen,dimModel>
                    .-> (+ positionalEncoding dev seqLen (nHeads*dimQK) denomNumerP) -- | <nBatches,seqLen,dimModel>
                    .-> dropoutLayer dropoutProb isTraining                          -- | <nBatches,seqLen,dimModel>
-  return $ foldl' (\x layer -> layer x) -- | foldl' :: (b -> a -> b) -> b -> [a] -> b2
+  return $ normalize finalNormParams $
+           foldl' (\x layer -> layer x) -- | foldl' :: (b -> a -> b) -> b -> [a] -> b2
                   embedLayer
                   [attentionLayer attentionParam dev nHeads dimQK dropoutProb isTraining | attentionParam <- encoderParamsStack]
 
