@@ -50,6 +50,7 @@ dependencies:
 - bytestring >= 0.10
 - yaml >= 0.8.3
 - json-stream >= 0.4
+- containers >= 0.6
 
 library:
   source-dirs: src
@@ -74,6 +75,7 @@ library:
   - Torch.Tensor.TensorFactories
   - Torch.Tensor.Initializers
   - Torch.Tensor.Util
+  - Torch.LangModel.MLM
 #  - Torch.LangModel.Juman.Dict
 #  - Torch.LangModel.Juman.Model
   - Torch.Config.EngEmbedRegConfig
@@ -106,6 +108,13 @@ executables:
     source-dirs:  app/transformerSample
     ghc-options:  [-threaded, -rtsopts, -with-rtsopts=-N]
     dependencies: hasktorch-tools
+  mlm:
+    main:         Main.hs
+    source-dirs:  app/mlm
+    ghc-options:  [-threaded, -rtsopts]
+    dependencies:
+      - hasktorch-tools
+      - time
 #  regression:
 #    main:         Main.hs
 #    source-dirs:  app/regression
@@ -200,6 +209,13 @@ tests:
     main:         Main.hs
     source-dirs:  test/lstmTest
     ghc-options:  [-threaded, -rtsopts, -with-rtsopts=-N]
+    dependencies: 
+      - hasktorch-tools
+      - HUnit >= 1.6.0
+  mlmTest:
+    main:         Main.hs
+    source-dirs:  test/mlmTest
+    ghc-options:  [-threaded, -rtsopts]
     dependencies: 
       - hasktorch-tools
       - HUnit >= 1.6.0
