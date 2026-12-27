@@ -101,9 +101,10 @@ attentionLayer :: AttentionParams
   -> Int    -- ^ nHeads
   -> Int    -- ^ dimQK
   -> Double -- ^ dropoutProb
+  -> Bool   -- ^ isTraining (dropout is applied only if True)
   -> Tensor -- ^ input tensor <nBatches,seqLen,dimModel>
   -> Tensor -- ^ output tensor <nBatches,seqLen,dimModel>
-attentionLayer AttentionParams{..} dev nHeads dimQK dropoutProb input = unsafePerformIO $ do
+attentionLayer AttentionParams{..} dev nHeads dimQK dropoutProb isTraining input = unsafePerformIO $ do
   let [nBatches,seqLen,dimModel] = shape input
   unless (dimModel == nHeads * dimQK) $ ioError $ userError $ "illegal input shape: " ++ (show $ shape input)
   let [q,k,v] = input                 -- | <nBatches,seqLen,dimModel>
@@ -117,7 +118,7 @@ attentionLayer AttentionParams{..} dev nHeads dimQK dropoutProb input = unsafePe
            .-> mlpLayer mlpParams -- | <nBatches,seqLen,dimModel>
            .-> (+ x)              -- | <nBatches,seqLen,dimModel> -- residual Connection
   where -- | (Tensor -> Tensor) -> Tensor -> Tensor
-    dropoutLayer = unsafePerformIO . (dropout dropoutProb True)
+    dropoutLayer = unsafePerformIO . (dropout dropoutProb isTraining)
 
 -- | scaled dot-product (multi headed) attention
 sdpAttention :: Device -- ^ device
@@ -196,15 +197,16 @@ encoder :: TransformerParams
   -> Int    -- ^ nHeads
   -> Int    -- ^ dimQK
   -> Double -- ^ dropoutProb
+  -> Bool   -- ^ isTraining (dropout is applied only if True)
   -> Tensor -- ^ input tensor  <nBatches,seqLen,dimInput>
   -> Tensor -- ^ output tensor <nBatches,seqLen,dimModel
-encoder TransformerParams{..} dev nHeads dimQK dropoutProb input = unsafePerformIO $ do
+encoder TransformerParams{..} dev nHeads dimQK dropoutProb isTraining input = unsafePerformIO $ do
   let [_,seqLen,_] = shape input
       embedLayer = input
                    .-> linearLayer inputEmbeddingParams                             -- | <nBatches,seqLen,dimModel>
                    .-> (+ positionalEncoding dev seqLen (nHeads*dimQK) denomNumerP) -- | <nBatches,seqLen,dimModel>
   return $ foldl' (\x layer -> layer x) -- | foldl' :: (b -> a -> b) -> b -> [a] -> b2
                   embedLayer
-                  [attentionLayer attentionParam dev nHeads dimQK dropoutProb | attentionParam <- encoderParamsStack]
+                  [attentionLayer attentionParam dev nHeads dimQK dropoutProb isTraining | attentionParam <- encoderParamsStack]
 
 
