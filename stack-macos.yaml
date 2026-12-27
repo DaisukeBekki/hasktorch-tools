@@ -1,4 +1,5 @@
 # MacBook（Apple Silicon）用。CPU 版の libtorch を使う。
+#   brew install haskell-stack libomp      （libomp は libtorch が使う）
 #   stack build --stack-yaml stack-macos.yaml
 # 毎回書くのが面倒なら export STACK_YAML=stack-macos.yaml
 # Intel の Mac は、libtorch 2.9.1 が配布されていないので使えない。

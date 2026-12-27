@@ -23,19 +23,30 @@ jobs:
       DEVICE: cpu
     steps:
     - uses: actions/checkout@v4
-    - name: Install stack
+    - name: Install stack and libomp
       run: |
+        # libomp は Mac 版の libtorch が使う。無いと hasktorch のビルドが dlopen で止まる
+        brew install libomp
         command -v stack || brew install haskell-stack
         stack --version
         sw_vers; uname -m; clang --version
-    - uses: actions/cache@v4
+    - uses: actions/cache/restore@v4
       with:
         path: |
           ~/.stack
           ~/.cache/libtorch
-        key: macos-15-stack-${{ hashFiles('stack-macos.yaml') }}
+        key: macos-15-stack-${{ hashFiles('stack-macos.yaml') }}-${{ github.run_id }}
+        restore-keys: macos-15-stack-
     - name: Build
       run: stack build
+    # ビルドが途中で失敗しても、できたところまでを次に使う
+    - uses: actions/cache/save@v4
+      if: always()
+      with:
+        path: |
+          ~/.stack
+          ~/.cache/libtorch
+        key: macos-15-stack-${{ hashFiles('stack-macos.yaml') }}-${{ github.run_id }}
     - name: Run xor-mlp
       run: stack run xor-mlp | tail -n 5
     - name: Test
