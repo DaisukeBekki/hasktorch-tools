@@ -21,6 +21,7 @@ module Torch.LangModel.MLM (
   , maskTokens
   -- * Model
   , MLMHypParams(..)
+  , PositionEncoding(..)
   , MLMParams(..)
   , mlmHidden
   , mlmLogits
@@ -51,7 +52,7 @@ import Torch.NN         (Parameterized(..),Randomizable(..),Parameter,sample)
 import Torch.Autograd   (toDependent,makeIndependent)
 --hasktorch-tools
 import Torch.Layer.NonLinear (ActName(..))
-import Torch.Layer.ProtoType.Transformer (TransformerHypParams(..),TransformerParams,encoder)
+import Torch.Layer.ProtoType.Transformer (TransformerHypParams(..),TransformerParams,PositionEncoding(..),encoder)
 import Torch.Tensor.TensorFactories (asTensor'',randIO',randnIO',randintIO',zeros')
 
 -- * Text to token ids
@@ -181,6 +182,7 @@ data MLMHypParams = MLMHypParams {
   , mlmDimFF :: Int
   , mlmNLayers :: Int
   , mlmDropout :: Double
+  , mlmPosition :: PositionEncoding
   } deriving (Eq,Show)
 
 data MLMParams = MLMParams {
@@ -214,7 +216,7 @@ mlmHidden MLMHypParams{..} MLMParams{..} isTraining tokens =
       -- scaled by sqrt dimModel as in "Attention Is All You Need"
       scale = sqrt $ fromIntegral $ mlmDimQK * mlmNHeads :: Float
       embedded = mulScalar scale $ embedding' (toDependent tokenEmbedding) tokens
-  in encoder encoderParams mlmDev mlmNHeads mlmDimQK mlmDropout isTraining (Just visible) embedded
+  in encoder encoderParams mlmDev mlmNHeads mlmDimQK mlmDropout isTraining mlmPosition (Just visible) embedded
 
 -- | Scores of all the words, for vectors of the shape <n,dimModel>
 mlmLogits :: MLMParams -> Tensor -> Tensor

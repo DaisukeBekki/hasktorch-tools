@@ -46,6 +46,7 @@ defaults = M.fromList [
   , ("lr",3e-4), ("warmup",500), ("weightDecay",0.01)
   , ("evalEvery",200), ("evalBatches",10), ("seed",42)
   , ("maxDocs",0) -- 0: all the documents
+  , ("rope",0) -- 1: RoPE, 0: the sinusoidal encoding
   ]
 
 main :: IO ()
@@ -100,6 +101,7 @@ train corpus outDir options = do
     nTargets baseline (log $ fromIntegral $ vSize - numSpecials :: Float)
   -- model
   let hyp = MLMHypParams dev vSize (int "dimQK") (int "heads") (int "dimFF") (int "layers") (options M.! "dropout")
+                (if options M.! "rope" > 0 then Rotary else Sinusoidal)
   model0 <- sample hyp
   printf "parameters: %d\n" $ sum $ map (product . shape . toDependent) $ flattenParameters model0
   let optimizer0 = mkAdamW 0 0.9 0.999 (float "weightDecay") (flattenParameters model0)

@@ -33,7 +33,7 @@ main = do
       seqLen = 16
       encoded = map (encodeDocument vocab) docs
       batch = nextWordBatch dev $ idTensor dev $ concatMap (nextWordSequences seqLen) encoded
-      hyp = GPTHypParams dev vSize 8 2 32 2 0
+      hyp = GPTHypParams dev vSize 8 2 32 2 0 Sinusoidal
       hidden m rows = gptHidden hyp m False $ idTensor dev (rows::[[Int]])
       distance a b = asValue (F.max $ F.abs $ a - b) :: Float
       firsts n = sliceDim 1 0 n 1
@@ -43,7 +43,10 @@ main = do
       pairs = countBigrams 10 [[3,4,3,4,5,padId]]
       ask = nextWordBatch dev $ idTensor dev [[3,4::Int]]
       near x y = abs (x-y) < (1e-4::Double)
+      hypR = hyp { gptPosition = Rotary }
+      lastOf m h rows = sliceDim 1 2 3 1 $ gptHidden h m False $ idTensor dev (rows::[[Int]])
   model <- sample hyp
+  modelR <- sample hypR
   let loss m = gptLoss batch $ gptLogitsAt hyp m True batch
       step (m,o) _ = update m o (loss m) (asTensor'' dev (3e-3::Float))
       value t = asValue t :: Float
@@ -67,6 +70,10 @@ main = do
         (asValue (reshape [-1] $ gptMask dev $ idTensor dev [[3,4,padId::Int]]) :: [Bool])
     , "following words are invisible" ~: 0 ~=? distance (firsts 3 $ hidden model [r1]) (firsts 3 $ hidden model [r2])
     , "following words are invisible after training" ~: 0 ~=? distance (firsts 3 $ hidden trained [r1]) (firsts 3 $ hidden trained [r2])
+    , "rotary: following words are invisible" ~: 0 ~=?
+        distance (firsts 3 $ gptHidden hypR modelR False $ idTensor dev [r1]) (firsts 3 $ gptHidden hypR modelR False $ idTensor dev [r2])
+    , "sinusoidal: the word order matters" ~: True ~=? distance (lastOf model hyp [[3,4,5]]) (lastOf model hyp [[4,3,5]]) > 1e-4
+    , "rotary: the word order matters" ~: True ~=? distance (lastOf modelR hypR [[3,4,5]]) (lastOf modelR hypR [[4,3,5]]) > 1e-4
     , "preceding words are visible" ~: True ~=? distance (sliceDim 1 5 6 1 $ hidden model [r1]) (sliceDim 1 5 6 1 $ hidden model [r3]) > 1e-4
     , "paddings do not change the result" ~: True ~=?
         distance (hidden model [r1]) (firsts 6 $ hidden model [r1 ++ [padId,padId]]) < 1e-4

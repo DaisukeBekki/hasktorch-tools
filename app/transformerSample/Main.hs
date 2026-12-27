@@ -48,6 +48,6 @@ main = do
   input <- xavierUniform' dev [nBatches,seqLen,dimI]
   let pe = positionalEncoding dev seqLen dimModel (denomNumerP model)
       --att = attentionLayer model dev nHeads dimQK dropoutProb isTraining Nothing input
-      enc = encoder model dev nHeads dimQK dropoutProb isTraining Nothing input
+      enc = encoder model dev nHeads dimQK dropoutProb isTraining Sinusoidal Nothing input
   print enc
 

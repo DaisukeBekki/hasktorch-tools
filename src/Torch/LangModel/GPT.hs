@@ -12,6 +12,7 @@ module Torch.LangModel.GPT (
   -- * Model
   , GPTHypParams(..)
   , GPTParams(..)
+  , PositionEncoding(..)
   , gptMask
   , gptHidden
   , gptLogits
@@ -41,7 +42,7 @@ import Torch.Autograd   (toDependent,makeIndependent)
 --hasktorch-tools
 import Torch.LangModel.MLM (idTensor,padId,numSpecials)
 import Torch.Layer.NonLinear (ActName(..))
-import Torch.Layer.ProtoType.Transformer (TransformerHypParams(..),TransformerParams,encoder)
+import Torch.Layer.ProtoType.Transformer (TransformerHypParams(..),TransformerParams,PositionEncoding(..),encoder)
 import Torch.Tensor.TensorFactories (asTensor'',randIO',randnIO',zeros',ones')
 
 -- * Batches
@@ -75,6 +76,7 @@ data GPTHypParams = GPTHypParams {
   , gptDimFF :: Int
   , gptNLayers :: Int
   , gptDropout :: Double
+  , gptPosition :: PositionEncoding
   } deriving (Eq,Show)
 
 data GPTParams = GPTParams {
@@ -121,7 +123,7 @@ gptHidden GPTHypParams{..} GPTParams{..} isTraining tokens =
   let -- scaled by sqrt dimModel as in "Attention Is All You Need"
       scale = sqrt $ fromIntegral $ gptDimQK * gptNHeads :: Float
       embedded = mulScalar scale $ embedding' (toDependent tokenEmbedding) tokens
-  in encoder bodyParams gptDev gptNHeads gptDimQK gptDropout isTraining (Just $ gptMask gptDev tokens) embedded
+  in encoder bodyParams gptDev gptNHeads gptDimQK gptDropout isTraining gptPosition (Just $ gptMask gptDev tokens) embedded
 
 -- | Scores of all the words, for vectors of the shape <n,dimModel>
 gptLogits :: GPTParams -> Tensor -> Tensor

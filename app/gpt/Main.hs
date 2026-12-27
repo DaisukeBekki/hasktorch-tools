@@ -52,6 +52,7 @@ trainDefaults = M.fromList [
   , ("lr",3e-4), ("warmup",500), ("weightDecay",0.01)
   , ("evalEvery",1000), ("evalBatches",10), ("seed",42)
   , ("maxDocs",0) -- 0: all the documents
+  , ("rope",0) -- 1: RoPE, 0: the sinusoidal encoding
   ]
 generateDefaults = M.fromList [
   ("temperature",0.8) -- 0: always the most probable word
@@ -84,6 +85,7 @@ float options name = realToFrac $ options M.! name
 hypParams :: Device -> Int -> Options -> GPTHypParams
 hypParams dev vSize o =
   GPTHypParams dev vSize (int o "dimQK") (int o "heads") (int o "dimFF") (int o "layers") (o M.! "dropout")
+  (if M.findWithDefault 0 "rope" o > 0 then Rotary else Sinusoidal)
 
 train :: FilePath -> FilePath -> Options -> IO ()
 train corpus outDir o = do

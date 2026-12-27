@@ -13,6 +13,7 @@ module Torch.Layer.ProtoType.Transformer (
   , attentionLayer
   , positionalEncoding
   , encoder
+  , PositionEncoding(..)
   ) where 
 
 import Prelude hiding (sqrt,sin,cos,exp)
@@ -34,6 +35,7 @@ import Torch.Layer.Linear (LinearHypParams(..),LinearParams(..),linearLayer)
 import Torch.Layer.MLP    (MLPHypParams(..),MLPParams(..),mlpLayer)
 import Torch.Tensor.TensorFactories (asTensor'',zeros',ones')
 import Torch.Layer.NonLinear (ActName(..))
+import Torch.Layer.ProtoType.RoPE (RotaryAngles,rotaryAngles,applyRoPE)
 
 -- | Backwards function application.
 (.->) :: a -> (a -> b) -> b
@@ -51,6 +53,12 @@ dropoutLayer dropoutProb isTraining = unsafePerformIO . (dropout dropoutProb isT
 
 debug :: Bool
 debug = True
+
+-- | How the positions of the words are given to the model
+data PositionEncoding =
+  Sinusoidal -- ^ added to the input (Vaswani et al. 2017)
+  | Rotary   -- ^ rotating Q and K in each attention layer (RoPE, Su et al. 2021)
+  deriving (Eq, Show)
 
 data TransformerHypParams = TransformerHypParams {
   dev :: Device
@@ -137,17 +145,18 @@ attentionLayer :: AttentionParams
   -> Int    -- ^ dimQK
   -> Double -- ^ dropoutProb
   -> Bool   -- ^ isTraining (dropout is applied only if True)
+  -> Maybe RotaryAngles -- ^ angles for RoPE, or Nothing
   -> Maybe Tensor -- ^ attention mask <nBatches|1,seqLen|1,seqLen> (query,key), True where the key is visible
   -> Tensor -- ^ input tensor <nBatches,seqLen,dimModel>
   -> Tensor -- ^ output tensor <nBatches,seqLen,dimModel>
-attentionLayer AttentionParams{..} dev nHeads dimQK dropoutProb isTraining mask input = unsafePerformIO $ do
+attentionLayer AttentionParams{..} dev nHeads dimQK dropoutProb isTraining rope mask input = unsafePerformIO $ do
   let [nBatches,seqLen,dimModel] = shape input
   unless (dimModel == nHeads * dimQK) $ ioError $ userError $ "illegal input shape: " ++ (show $ shape input)
   let [q,k,v] = input                 -- | <nBatches,seqLen,dimModel>
               .-> normalize attnNormParams -- | <nBatches,seqLen,dimModel>
               .-> linearLayer genQKV  -- | <nBatches,seqLen,dimModel*3>
               .-> chunk 3 (Dim 2)     -- | [<nBatches,seqLen,dimModel>] of length 3
-      x = sdpAttention dev nBatches nHeads seqLen dimQK denomA mask q k v -- | <nBatches,seqLen,dimModel>
+      x = sdpAttention dev nBatches nHeads seqLen dimQK denomA rope mask q k v -- | <nBatches,seqLen,dimModel>
           .-> linearLayer outProj -- | <nBatches,seqLen,dimModel>
           .-> dropoutLayer dropoutProb isTraining -- | <nBatches,seqLen,dimModel>
           .-> (+ input)     -- | <nBatches,seqLen,dimModel>
@@ -164,17 +173,21 @@ sdpAttention :: Device -- ^ device
   -> Int -- ^ seq length
   -> Int -- ^ dimQK (of Q,K,V)
   -> Tensor -- ^ denominator
+  -> Maybe RotaryAngles -- ^ angles for RoPE, or Nothing
   -> Maybe Tensor -- ^ attention mask <nBatches|1,seqLen|1,seqLen> (query,key), True where the key is visible
   -> Tensor -- ^ Q <nBatches,seqLen,dimModel>
   -> Tensor -- ^ K <nBatches,seqLen,dimModel> 
   -> Tensor -- ^ V <nBatches,seqLen,dimModel>
   -> Tensor -- ^ output <nBatches,seqLen,Heads*dimQK>
-sdpAttention dev nBatches nHeads seqLen dimQK denomA mask q k v = 
+sdpAttention dev nBatches nHeads seqLen dimQK denomA rope mask q k v = 
   let splitHeads x = x                                 -- | <nBatches,seqLen,dimModel>
            .-> reshape [nBatches,seqLen,nHeads,dimQK]  -- | <nBatches,seqLen,nHeads,dimQK>
            .-> transpose (Dim 1) (Dim 2)               -- | <nBatches,nHeads,seqLen,dimQK>
-      q' = splitHeads q                                -- | <nBatches,nHeads,seqLen,dimQK>
-      k' = splitHeads k                                -- | <nBatches,nHeads,seqLen,dimQK>
+      rotate x = case rope of -- RoPE rotates only Q and K
+        Nothing -> x
+        Just angles -> applyRoPE angles x
+      q' = splitHeads q .-> rotate                     -- | <nBatches,nHeads,seqLen,dimQK>
+      k' = splitHeads k .-> rotate                     -- | <nBatches,nHeads,seqLen,dimQK>
       v' = splitHeads v                                -- | <nBatches,nHeads,seqLen,dimQK>
       hide x = case mask of -- set the scores of the invisible keys to -infinity
         Nothing -> x
@@ -258,18 +271,25 @@ encoder :: TransformerParams
   -> Int    -- ^ dimQK
   -> Double -- ^ dropoutProb
   -> Bool   -- ^ isTraining (dropout is applied only if True)
+  -> PositionEncoding
   -> Maybe Tensor -- ^ attention mask <nBatches|1,seqLen|1,seqLen> (query,key), True where the key is visible
   -> Tensor -- ^ input tensor  <nBatches,seqLen,dimInput>
   -> Tensor -- ^ output tensor <nBatches,seqLen,dimModel
-encoder TransformerParams{..} dev nHeads dimQK dropoutProb isTraining mask input = unsafePerformIO $ do
+encoder TransformerParams{..} dev nHeads dimQK dropoutProb isTraining posEnc mask input = unsafePerformIO $ do
   let [_,seqLen,_] = shape input
+      addPosition x = case posEnc of
+        Sinusoidal -> x + positionalEncoding dev seqLen (nHeads*dimQK) denomNumerP
+        Rotary -> x                                                                 -- | given in each attention layer
+      rope = case posEnc of
+        Sinusoidal -> Nothing
+        Rotary -> Just $ rotaryAngles dev seqLen dimQK                              -- | (<seqLen,dimQK/2>,<seqLen,dimQK/2>)
       embedLayer = input
                    .-> linearLayer inputEmbeddingParams                             -- | <nBatches,seqLen,dimModel>
-                   .-> (+ positionalEncoding dev seqLen (nHeads*dimQK) denomNumerP) -- | <nBatches,seqLen,dimModel>
+                   .-> addPosition                                                  -- | <nBatches,seqLen,dimModel>
                    .-> dropoutLayer dropoutProb isTraining                          -- | <nBatches,seqLen,dimModel>
   return $ normalize finalNormParams $
            foldl' (\x layer -> layer x) -- | foldl' :: (b -> a -> b) -> b -> [a] -> b2
                   embedLayer
-                  [attentionLayer attentionParam dev nHeads dimQK dropoutProb isTraining mask | attentionParam <- encoderParamsStack]
+                  [attentionLayer attentionParam dev nHeads dimQK dropoutProb isTraining rope mask | attentionParam <- encoderParamsStack]
 
 

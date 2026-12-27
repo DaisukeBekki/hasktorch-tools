@@ -37,7 +37,7 @@ main = do
       rate f = fromIntegral (length $ filter f atPlaces) / fromIntegral (length atPlaces) :: Double
       others = [(o,i) | (k,o,i) <- zip3 [0..] original input, k `notElem` places]
       near x y = abs (x-y) < 0.05
-      hyp = MLMHypParams dev vSize 8 2 32 2 0
+      hyp = MLMHypParams dev vSize 8 2 32 2 0 Sinusoidal
       small = idTensor dev (take 4 rows)
       -- the same sentence with and without paddings
       short = idTensor dev [take 6 (rows !! 0)]

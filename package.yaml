@@ -72,6 +72,7 @@ library:
   - Torch.Layer.ProtoType.RNN
   - Torch.Layer.ProtoType.LSTM
   - Torch.Layer.ProtoType.Transformer
+  - Torch.Layer.ProtoType.RoPE
   - Torch.Tensor.TensorFactories
   - Torch.Tensor.Initializers
   - Torch.Tensor.Util
@@ -231,6 +232,13 @@ tests:
   gptTest:
     main:         Main.hs
     source-dirs:  test/gptTest
+    ghc-options:  [-threaded, -rtsopts]
+    dependencies: 
+      - hasktorch-tools
+      - HUnit >= 1.6.0
+  ropeTest:
+    main:         Main.hs
+    source-dirs:  test/ropeTest
     ghc-options:  [-threaded, -rtsopts]
     dependencies: 
       - hasktorch-tools
