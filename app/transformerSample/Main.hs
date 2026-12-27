@@ -11,7 +11,6 @@ import Data.Function      ((&))   --base
 --hasktorch 
 import Torch.Tensor       (shape,reshape,sliceDim)
 import Torch.Functional   (Dim(..),mseLoss,transpose)
-import Torch.Device       (Device(..),DeviceType(..))
 import Torch.NN           (Parameterized(..),Randomizable(..),sample)
 import Torch.Optim        (GD(..))
 import Torch.Autograd     (IndependentTensor(..))
@@ -19,6 +18,7 @@ import Torch.Autograd     (IndependentTensor(..))
 --hasktorch-tools
 import Torch.Train        (update)
 --import Torch.Functional   (KeepDim(..),stdMeanDim)
+import Torch.Device.Env   (getDevice)
 import Torch.Tensor.TensorFactories (asTensor'')
 import Torch.Tensor.Initializers    (xavierUniform')
 --import Torch.Layer.Linear (LinearHypParams(..),LinearParams(..),linearLayer)
@@ -31,8 +31,8 @@ import Torch.Layer.ProtoType.Transformer
 
 main :: IO ()
 main = do
-  let dev = Device CUDA 0
-      hasBias = True
+  dev <- getDevice
+  let hasBias = True
       dimI = 516
       dimQK = 1023
       dimFF = 2048

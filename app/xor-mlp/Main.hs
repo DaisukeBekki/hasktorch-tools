@@ -12,11 +12,11 @@ import System.IO     (hPutStrLn,stderr)  --base
 --hasktorch
 import Torch.Tensor       (asValue)
 import Torch.Functional   (mseLoss)
-import Torch.Device       (Device(..),DeviceType(..))
 import Torch.NN           (sample)
 import Torch.Train        (update,showLoss,sumTensors)
 import Torch.Control      (mapAccumM)
 import Torch.Optim        (GD(..))
+import Torch.Device.Env   (getDevice)
 import Torch.Tensor.TensorFactories (asTensor'')
 import Torch.Layer.MLP    (MLPHypParams(..),ActName(..),mlpLayer)
 import ML.Exp.Chart   (drawLearningCurve) --nlp-tools
@@ -26,8 +26,8 @@ trainingData = take 10 $ cycle [([1,1],0),([1,0],1),([0,1],1),([0,0],0)]
 
 main :: IO()
 main = do
+  device <- getDevice
   let iter = 1500::Int
-      device = Device CUDA 0
       hypParams = MLPHypParams device 2 [(3,Sigmoid),(1,Sigmoid)]
   initModel <- sample hypParams
   ((trainedModel,_),losses) <- mapAccumM [1..iter] (initModel,GD) $ \epoc (model,opt) -> do

@@ -7,13 +7,14 @@ import Control.Monad      (forM_) --base
 --hasktorch 
 import Torch.Tensor       (shape,sliceDim)
 import Torch.Functional   (mseLoss)
-import Torch.Device       (Device(..),DeviceType(..))
+import Torch.Device       (Device(..))
 import Torch.NN           (Parameterized(..),Randomizable(..),sample)
 import Torch.Optim        (GD(..))
 import Torch.Autograd     (IndependentTensor(..))
 --hasktorch-tools
 import Torch.Train        (update)
 import Torch.Functional   (matmul)
+import Torch.Device.Env   (getDevice)
 import Torch.Tensor.TensorFactories (randnIO')
 import Torch.Layer.Linear (LinearHypParams(..),LinearParams(..),linearLayer)
 import Torch.Layer.LSTM   (LstmHypParams(..),InitialStatesHypParams(..),LstmParams(..),InitialStatesParams(..),lstmLayers,toDependentTensors)
@@ -43,8 +44,8 @@ instance Randomizable HypParams Params where
 -- |   bidirectional True/False | numOfLayers 1,2,3 | dropout on/off | projDim on/off
 main :: IO()
 main = do
-  let dev = Device CUDA 0
-      iDim = 3
+  dev <- getDevice
+  let iDim = 3
       hDim = 4
       numOfLayers = 5
       seqLen = 7

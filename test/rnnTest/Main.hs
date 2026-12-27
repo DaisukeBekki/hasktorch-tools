@@ -9,12 +9,13 @@ import Test.HUnit.Text    (runTestTT)     --HUnit
 --hasktorch 
 import Torch.Tensor       (shape)
 import Torch.Functional   (mseLoss)
-import Torch.Device       (Device(..),DeviceType(..))
+import Torch.Device       (Device(..))
 import Torch.NN           (Parameterized(..),Randomizable(..),sample)
 import Torch.Optim        (GD(..))
 import Torch.Autograd     (IndependentTensor(..))
 --hasktorch-tools
 import Torch.Train        (update)
+import Torch.Device.Env   (getDevice)
 import Torch.Tensor.TensorFactories (randnIO')
 import Torch.Layer.RNN   (RnnHypParams(..),InitialStatesHypParams(..),RnnParams(..),InitialStatesParams(..),rnnLayers)
 import Torch.Layer.NonLinear (ActName(..))
@@ -44,8 +45,8 @@ instance Randomizable HypParams Params where
 -- |   bidirectional True/False | numOfLayers 1,2,3 | dropout on/off | projDim on/off
 main :: IO()
 main = do
-  let dev = Device CUDA 0
-      iDim = 2
+  dev <- getDevice
+  let iDim = 2
       hDim = 5
       isBidirectionalAlt = [True, False]
       hasBiasAlt = [True, False]

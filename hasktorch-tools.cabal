@@ -28,6 +28,7 @@ source-repository head
 library
   exposed-modules:
       Torch.Control
+      Torch.Device.Env
       Torch.Train
       Torch.Layer.Linear
       Torch.Layer.NonLinear

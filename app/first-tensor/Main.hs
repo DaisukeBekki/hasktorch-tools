@@ -3,8 +3,8 @@ module Main where
 --hasktorch
 import Torch.Tensor (TensorLike(..),asValue,shape,dim,sliceDim,reshape)
 import Torch.Functional (Dim(..),add,transpose,matmul,softmax,maskedSelect)
-import Torch.Device     (Device(..),DeviceType(..))
 --hasktorch-tools
+import Torch.Device.Env   (getDevice)
 import Torch.Tensor.TensorFactories (asTensor'',randnIO')
 import Torch.NN           (sample)
 import Torch.Layer.Linear (LinearHypParams(..),LinearParams(..),linearLayer)
@@ -12,7 +12,7 @@ import Torch.Layer.Linear (LinearHypParams(..),LinearParams(..),linearLayer)
 
 main :: IO()
 main = do
-  let dev = Device CUDA 0
+  dev <- getDevice
   {-
       u = asTensor'' dev [[1,2,3],[2,3,4],[5,6,7],[8,9,10]::[Float]]
       m = asTensor'' dev [[2,3],[4,5]::[Float]]
