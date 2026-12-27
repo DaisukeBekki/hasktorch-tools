@@ -39,6 +39,13 @@ import Torch.Layer.NonLinear (ActName(..))
 for :: [a] -> (a -> b) -> [b]
 for = flip fmap
 
+-- | Dropout with a pure type. It does nothing if isTraining is False.
+dropoutLayer :: Double -- ^ dropoutProb
+  -> Bool   -- ^ isTraining
+  -> Tensor -- ^ input tensor
+  -> Tensor -- ^ output tensor of the same shape
+dropoutLayer dropoutProb isTraining = unsafePerformIO . (dropout dropoutProb isTraining)
+
 debug :: Bool
 debug = True
 
@@ -112,13 +119,12 @@ attentionLayer AttentionParams{..} dev nHeads dimQK dropoutProb isTraining input
               .-> linearLayer genQKV  -- | <nBatches,seqLen,dimModel*3>
               .-> chunk 3 (Dim 2)     -- | [<nBatches,seqLen,dimModel>] of length 3
       x = sdpAttention dev nBatches nHeads seqLen dimQK denomA q k v -- | <nBatches,seqLen,dimModel>
-          .-> dropoutLayer  -- | <nBatches,seqLen,dimModel>
+          .-> dropoutLayer dropoutProb isTraining -- | <nBatches,seqLen,dimModel>
           .-> (+ input)     -- | <nBatches,seqLen,dimModel>
   return $ x
            .-> mlpLayer mlpParams -- | <nBatches,seqLen,dimModel>
+           .-> dropoutLayer dropoutProb isTraining -- | <nBatches,seqLen,dimModel>
            .-> (+ x)              -- | <nBatches,seqLen,dimModel> -- residual Connection
-  where -- | (Tensor -> Tensor) -> Tensor -> Tensor
-    dropoutLayer = unsafePerformIO . (dropout dropoutProb isTraining)
 
 -- | scaled dot-product (multi headed) attention
 sdpAttention :: Device -- ^ device
@@ -205,6 +211,7 @@ encoder TransformerParams{..} dev nHeads dimQK dropoutProb isTraining input = un
       embedLayer = input
                    .-> linearLayer inputEmbeddingParams                             -- | <nBatches,seqLen,dimModel>
                    .-> (+ positionalEncoding dev seqLen (nHeads*dimQK) denomNumerP) -- | <nBatches,seqLen,dimModel>
+                   .-> dropoutLayer dropoutProb isTraining                          -- | <nBatches,seqLen,dimModel>
   return $ foldl' (\x layer -> layer x) -- | foldl' :: (b -> a -> b) -> b -> [a] -> b2
                   embedLayer
                   [attentionLayer attentionParam dev nHeads dimQK dropoutProb isTraining | attentionParam <- encoderParamsStack]
